@@ -1,0 +1,32 @@
+(myvenv) lixin363@MBP-M2XR6K91D6-2309 claude-code-main % esptool --chip esp32s3 -p /dev/cu.usbserial-1130 erase-flash
+esptool v5.3.0
+Connected to ESP32-S3 on /dev/cu.usbserial-1130:
+Chip type:          ESP32-S3 (QFN56) (revision v0.2)
+Features:           Wi-Fi, BT 5 (LE), Dual Core + LP Core, 240MHz, Embedded PSRAM 8MB (AP_3v3)
+Crystal frequency:  40MHz
+MAC:                28:84:85:49:38:08
+
+Stub flasher running.
+
+Flash memory erased successfully in 1.2 seconds.
+
+Hard resetting via RTS pin...
+(myvenv) lixin363@MBP-M2XR6K91D6-2309 claude-code-main % cd ~/Desktop/other/esp32 
+(myvenv) lixin363@MBP-M2XR6K91D6-2309 esp32 % esptool --chip esp32s3 -p /dev/cu.usbserial-1130 -b 460800 write-flash 0x0 esp32s3_camera_st7789_n16r8_1.20.bin
+esptool v5.3.0
+Connected to ESP32-S3 on /dev/cu.usbserial-1130:
+Chip type:          ESP32-S3 (QFN56) (revision v0.2)
+Features:           Wi-Fi, BT 5 (LE), Dual Core + LP Core, 240MHz, Embedded PSRAM 8MB (AP_3v3)
+Crystal frequency:  40MHz
+MAC:                28:84:85:49:38:08
+
+Stub flasher running.
+Changing baud rate to 460800...
+Changed.
+
+Configuring flash size...
+Flash will be erased from 0x00000000 to 0x0019dfff...
+Wrote 1693888 bytes (1108010 compressed) at 0x00000000 in 28.4 seconds (476.6 kbit/s).
+Hash of data verified.
+
+Hard resetting via RTS pin...
