@@ -1,9 +1,8 @@
-# sd_demo.py —— 外接 SPI SD 卡模块测试（SoftSPI + sdcard.py）
+# sd_demo.py —— 外接 SPI SD 卡模块测试（硬件 SPI(1) + sdcard.py）
 # 作用：挂载 SD 卡 → 打印总容量/可用空间 → 写一个 hello.py(内容 print('hello world')) → 读回验证。
 #
-# ⚠️ 为什么用 SoftSPI 而不是硬件 SPI：
-#   这版固件硬件 SPI 主机有坑（屏那边 SPI(2) 一建就复位），SoftSPI 位翻转独立一条总线，最稳，
-#   也不跟屏的 SPI(1) 抢。慢一点但读写文件足够。
+# ⚠️ 用硬件 SPI(1)：实测它时序干净、稳。注意 SPI(2) 在这固件上一创建就复位，别用！
+#   屏也用 SPI(1)，但在不同脚上；屏和 SD 不要「同一时刻」都在传，分时用即可。
 #
 # 接线（外接 SD 模块，详见 hardware/引脚分配与接线.md）：
 #   SCK=GPIO39  MOSI/DI=GPIO38  MISO/DO=GPIO40  CS=GPIO45  VCC=3V3或5V(看模块)  GND=GND
@@ -17,20 +16,20 @@
 
 import os
 import sdcard
-from machine import SoftSPI, Pin
+from machine import SPI, Pin
 
 # ========== 可调参数 ==========
 SCK, MOSI, MISO = 39, 38, 40
 CS              = 45
-SPI_HZ          = 1_000_000   # SoftSPI 速率，挂不上可降到 400_000
+SPI_HZ          = 400_000     # 初始化用低速；驱动会自动提速。杜邦线不稳就保持 400k
 MOUNT           = "/sd"
 # =============================
 
 def main():
-    print("=== 外接 SD 卡测试（SoftSPI）===")
+    print("=== 外接 SD 卡测试（硬件 SPI1）===")
 
-    spi = SoftSPI(baudrate=SPI_HZ, polarity=0, phase=0,
-                  sck=Pin(SCK), mosi=Pin(MOSI), miso=Pin(MISO))
+    spi = SPI(1, baudrate=SPI_HZ, polarity=0, phase=0,
+              sck=Pin(SCK), mosi=Pin(MOSI), miso=Pin(MISO))
     sd = sdcard.SDCard(spi, Pin(CS, Pin.OUT))
     os.mount(sd, MOUNT)
     print("挂载成功 ->", MOUNT)

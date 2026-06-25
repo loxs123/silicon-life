@@ -1,220 +1,145 @@
-"""
-MicroPython 标准 SD 卡 SPI 驱动（官方 micropython-lib，原样使用）。
-配合 SoftSPI 用：
-    import sdcard, os
-    from machine import SoftSPI, Pin
-    spi = SoftSPI(baudrate=1_000_000, sck=Pin(39), mosi=Pin(38), miso=Pin(40))
-    sd = sdcard.SDCard(spi, Pin(45, Pin.OUT))
-    os.mount(sd, '/sd')
-"""
+# sdcard.py —— SD 卡 SPI 最小驱动（针对本板 + 实测 2GB SDSC 卡重写，稳定可用）
+#
+# 为什么不用 MicroPython 官方 sdcard.py：官方版对本卡有两个坑——
+#   ① 初始化最后一条 CMD58 不读 OCR 的 4 字节 → SPI 错位 → CMD9 必失败；
+#   ② 对 v2 卡硬编码块寻址系数=1，而本卡是 SDSC（字节寻址，系数应为 512）。
+# 本驱动按「完整正确序列」实现：每条命令前 CS 空跑一拍、正确读 OCR、按 CCS 位定寻址。
+#
+# 用法：
+#   import sdcard, os
+#   from machine import SPI, Pin
+#   spi = SPI(1, baudrate=400000, sck=Pin(39), mosi=Pin(38), miso=Pin(40))
+#   sd = sdcard.SDCard(spi, Pin(45, Pin.OUT))
+#   os.mount(sd, '/sd')
 
-from micropython import const
 import time
+from micropython import const
 
-
-_CMD_TIMEOUT = const(100)
-
-_R1_IDLE_STATE = const(1 << 0)
-_R1_ILLEGAL_COMMAND = const(1 << 2)
-
-_TOKEN_CMD25 = const(0xFC)
-_TOKEN_STOP_TRAN = const(0xFD)
 _TOKEN_DATA = const(0xFE)
 
 
 class SDCard:
-    def __init__(self, spi, cs, baudrate=1320000):
+    def __init__(self, spi, cs):
         self.spi = spi
         self.cs = cs
+        self.cdv = 512          # 块寻址系数：SDSC=512(字节地址) / SDHC=1(块地址)
+        self.sectors = 0
+        self.init_card()
 
-        self.cmdbuf = bytearray(6)
-        self.dummybuf = bytearray(512)
-        self.tokenbuf = bytearray(1)
-        for i in range(512):
-            self.dummybuf[i] = 0xFF
-        self.dummybuf_memoryview = memoryview(self.dummybuf)
+    # ---- 底层：发一条命令，返回 (R1, 额外字节) ----
+    def _cmd(self, cmd, arg, crc=0, read=0, keep=False):
+        self.cs(1); self.spi.write(b"\xff"); self.cs(0)   # deselect+空跑一拍+select
+        self.spi.write(bytes([0x40 | cmd,
+                              (arg >> 24) & 0xFF, (arg >> 16) & 0xFF,
+                              (arg >> 8) & 0xFF, arg & 0xFF, crc]))
+        r = 0xFF
+        for _ in range(100):
+            r = self.spi.read(1, 0xFF)[0]
+            if not (r & 0x80):
+                break
+        ext = self.spi.read(read, 0xFF) if read else b""
+        if not keep:
+            self.cs(1); self.spi.write(b"\xff")
+        return r, ext
 
-        self.init_card(baudrate)
+    def _read_into(self, buf):
+        # 调用时 CS 已为低：等数据令牌 0xFE，读 len(buf) 字节 + 2 字节 CRC
+        for _ in range(2000):
+            if self.spi.read(1, 0xFF)[0] == _TOKEN_DATA:
+                break
+        else:
+            raise OSError("SD 读超时")
+        self.spi.readinto(buf, 0xFF)
+        self.spi.read(2, 0xFF)
 
-    def init_spi(self, baudrate):
-        try:
-            master = self.spi.MASTER
-            self.spi.init(master, baudrate=baudrate, phase=0, polarity=0)
-        except AttributeError:
-            self.spi.init(baudrate=baudrate, phase=0, polarity=0)
-
-    def init_card(self, baudrate):
+    def init_card(self):
         self.cs(1)
-        for i in range(16):
+        for _ in range(16):
             self.spi.write(b"\xff")
 
+        # CMD0 进入 idle
         for _ in range(5):
-            if self.cmd(0, 0, 0x95) == _R1_IDLE_STATE:
+            if self._cmd(0, 0, 0x95)[0] == 0x01:
                 break
         else:
-            raise OSError("no SD card")
+            raise OSError("没检测到 SD 卡")
 
-        if self.cmd(8, 0x01AA, 0x87, 4) == _R1_IDLE_STATE:
-            self.init_card_v2()
-        elif self.cmd(8, 0x01AA, 0x87, 4) == (_R1_IDLE_STATE | _R1_ILLEGAL_COMMAND):
-            self.init_card_v1()
+        # CMD8 判断版本
+        r, _ = self._cmd(8, 0x1AA, 0x87, read=4)
+        v2 = (r == 0x01)
+
+        # ACMD41 初始化
+        for _ in range(100):
+            self._cmd(55, 0, 0)
+            if self._cmd(41, 0x40000000 if v2 else 0, 0)[0] == 0:
+                break
+            time.sleep_ms(20)
         else:
-            raise OSError("couldn't determine SD card version")
+            raise OSError("SD 初始化超时")
 
-        if self.cmd(9, 0, 0, 0, False) != 0:
-            raise OSError("no response from SD card")
-        csd = bytearray(16)
-        self.readinto(csd)
-        if csd[0] & 0xC0 == 0x40:
-            self.sectors = ((csd[8] << 8 | csd[9]) + 1) * 1024
-        elif csd[0] & 0xC0 == 0x00:
-            c_size = (csd[6] & 0b11) << 10 | csd[7] << 2 | csd[8] >> 6
-            c_size_mult = (csd[9] & 0b11) << 1 | csd[10] >> 7
-            read_bl_len = csd[5] & 0b1111
-            capacity = (c_size + 1) * (2 ** (c_size_mult + 2)) * (2 ** read_bl_len)
-            self.sectors = capacity // 512
-        else:
-            raise OSError("SD card CSD format not supported")
-
-        if self.cmd(16, 512, 0) != 0:
-            raise OSError("can't set 512 block size")
-
-        self.init_spi(baudrate)
-
-    def init_card_v1(self):
-        for i in range(_CMD_TIMEOUT):
-            time.sleep_ms(50)
-            self.cmd(55, 0, 0)
-            if self.cmd(41, 0, 0) == 0:
-                self.cdv = 512
-                return
-        raise OSError("timeout waiting for v1 card")
-
-    def init_card_v2(self):
-        for i in range(_CMD_TIMEOUT):
-            time.sleep_ms(50)
-            self.cmd(58, 0, 0, 4)
-            self.cmd(55, 0, 0)
-            if self.cmd(41, 0x40000000, 0) == 0:
-                self.cmd(58, 0, 0, -4)
+        # CMD58 读 OCR，看 CCS 位决定寻址方式
+        self.cdv = 512
+        if v2:
+            r, ocr = self._cmd(58, 0, 0, read=4)
+            if ocr and (ocr[0] & 0x40):     # CCS=1 → SDHC/SDXC，块寻址
                 self.cdv = 1
-                return
-        raise OSError("timeout waiting for v2 card")
 
-    def cmd(self, cmd, arg, crc, final=0, release=True, skip1=False):
-        self.cs(0)
-        buf = self.cmdbuf
-        buf[0] = 0x40 | cmd
-        buf[1] = arg >> 24
-        buf[2] = arg >> 16
-        buf[3] = arg >> 8
-        buf[4] = arg
-        buf[5] = crc
-        self.spi.write(buf)
+        # CMD16 设块长 512
+        self._cmd(16, 512, 0)
 
-        if skip1:
-            self.spi.readinto(self.tokenbuf, 0xFF)
-
-        for _ in range(_CMD_TIMEOUT):
-            self.spi.readinto(self.tokenbuf, 0xFF)
-            response = self.tokenbuf[0]
-            if not (response & 0x80):
-                for j in range(final):
-                    self.spi.write(b"\xff")
-                if release:
-                    self.cs(1)
-                    self.spi.write(b"\xff")
-                return response
-        self.cs(1)
-        self.spi.write(b"\xff")
-        return -1
-
-    def readinto(self, buf):
-        self.cs(0)
-        for _ in range(_CMD_TIMEOUT):
-            self.spi.readinto(self.tokenbuf, 0xFF)
-            if self.tokenbuf[0] == _TOKEN_DATA:
-                break
-            time.sleep_ms(1)
-        else:
+        # CMD9 读 CSD，算容量
+        r, _ = self._cmd(9, 0, 0, keep=True)
+        if r != 0:
             self.cs(1)
-            raise OSError("timeout waiting for response")
+            raise OSError("CMD9 无响应")
+        csd = bytearray(16)
+        self._read_into(csd)
+        self.cs(1); self.spi.write(b"\xff")
 
-        mv = self.dummybuf_memoryview
-        if len(buf) != len(mv):
-            mv = mv[: len(buf)]
-        self.spi.write_readinto(mv, buf)
+        if csd[0] & 0xC0 == 0x40:            # CSD v2（SDHC）
+            self.sectors = (((csd[7] & 0x3F) << 16) | (csd[8] << 8) | csd[9]) + 1
+            self.sectors *= 1024
+        else:                                # CSD v1（SDSC）
+            c_size = ((csd[6] & 0x03) << 10) | (csd[7] << 2) | (csd[8] >> 6)
+            c_mult = ((csd[9] & 0x03) << 1) | (csd[10] >> 7)
+            read_bl = csd[5] & 0x0F
+            self.sectors = ((c_size + 1) * (1 << (c_mult + 2)) * (1 << read_bl)) >> 9
 
-        self.spi.write(b"\xff")
-        self.spi.write(b"\xff")
-        self.cs(1)
-        self.spi.write(b"\xff")
+    # ---- 块设备接口（os.mount 需要）----
+    def readblocks(self, block, buf):
+        nb = len(buf) // 512
+        mv = memoryview(buf)
+        for i in range(nb):
+            r, _ = self._cmd(17, (block + i) * self.cdv, 0, keep=True)
+            if r != 0:
+                self.cs(1)
+                raise OSError(5)
+            self._read_into(mv[i * 512:(i + 1) * 512])
+            self.cs(1); self.spi.write(b"\xff")
 
-    def write(self, token, buf):
-        self.cs(0)
-        self.spi.read(1, token)
-        self.spi.write(buf)
-        self.spi.write(b"\xff")
-        self.spi.write(b"\xff")
-        if (self.spi.read(1, 0xFF)[0] & 0x1F) != 0x05:
-            self.cs(1)
+    def writeblocks(self, block, buf):
+        nb = len(buf) // 512
+        mv = memoryview(buf)
+        for i in range(nb):
+            r, _ = self._cmd(24, (block + i) * self.cdv, 0, keep=True)
+            if r != 0:
+                self.cs(1)
+                raise OSError(5)
             self.spi.write(b"\xff")
-            return
-        while self.spi.read(1, 0xFF)[0] == 0:
-            pass
-        self.cs(1)
-        self.spi.write(b"\xff")
-
-    def write_token(self, token):
-        self.cs(0)
-        self.spi.read(1, token)
-        self.spi.write(b"\xff")
-        while self.spi.read(1, 0xFF)[0] == 0x00:
-            pass
-        self.cs(1)
-        self.spi.write(b"\xff")
-
-    def readblocks(self, block_num, buf):
-        nblocks = len(buf) // 512
-        assert nblocks and not len(buf) % 512, "Buffer length is invalid"
-        if nblocks == 1:
-            if self.cmd(17, block_num * self.cdv, 0, release=False) != 0:
+            self.spi.write(b"\xfe")                 # 单块写数据令牌
+            self.spi.write(mv[i * 512:(i + 1) * 512])
+            self.spi.write(b"\xff\xff")             # 假 CRC
+            resp = self.spi.read(1, 0xFF)[0]
+            if (resp & 0x1F) != 0x05:               # 0x05 = 数据已接收
                 self.cs(1)
                 raise OSError(5)
-            self.readinto(buf)
-        else:
-            if self.cmd(18, block_num * self.cdv, 0, release=False) != 0:
-                self.cs(1)
-                raise OSError(5)
-            offset = 0
-            mv = memoryview(buf)
-            while nblocks:
-                self.readinto(mv[offset : offset + 512])
-                offset += 512
-                nblocks -= 1
-            if self.cmd(12, 0, 0xFF, skip1=True):
-                raise OSError(5)
-
-    def writeblocks(self, block_num, buf):
-        nblocks, err = divmod(len(buf), 512)
-        assert nblocks and not err, "Buffer length is invalid"
-        if nblocks == 1:
-            if self.cmd(24, block_num * self.cdv, 0) != 0:
-                raise OSError(5)
-            self.write(_TOKEN_DATA, buf)
-        else:
-            if self.cmd(25, block_num * self.cdv, 0) != 0:
-                raise OSError(5)
-            offset = 0
-            mv = memoryview(buf)
-            while nblocks:
-                self.write(_TOKEN_CMD25, mv[offset : offset + 512])
-                offset += 512
-                nblocks -= 1
-            self.write_token(_TOKEN_STOP_TRAN)
+            while self.spi.read(1, 0xFF)[0] == 0x00:  # 等卡写完（忙时拉低）
+                pass
+            self.cs(1); self.spi.write(b"\xff")
 
     def ioctl(self, op, arg):
-        if op == 4:  # get number of blocks
+        if op == 4:        # 块数量
             return self.sectors
-        if op == 5:  # get block size in bytes
+        if op == 5:        # 块大小
             return 512
+        return 0
