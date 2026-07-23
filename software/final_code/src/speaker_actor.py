@@ -13,19 +13,20 @@ FADE_IN_MS = 30                         # 开头淡入，消除爆音 (ms)
 FADE_OUT_MS = 30                        # 结尾淡出，消除爆音 (ms)
 PREWARM_MS = 300                        # Pre-warm silence，等 I2S 稳定 (ms)
 POSTWARM_MS = 300                       # Post-warm silence (ms)
-I2S_BUF = 30000                         # ~940ms @16kHz/16bit/mono (比 24kHz 多撑 50%)
-DRAIN_MS = 1000                         # deinit 前等待缓冲区排空 (ms)
+I2S_BUF = 30000                         # DMA 缓冲区字节数
+DRAIN_MS = I2S_BUF * 1000 // (AUDIO_RATE * 2) + 200  # 自动适配：缓冲区播完 + 200ms 余量
 WRITE_BYTES = 2048                      # 每次 I2S.write 的字节数 (1024 samples)
 
 class SpeakerActor(Actor):
-    def __init__(self):
+    def __init__(self, speaker = 'zh_female_sophie_uranus_bigtts'):
         super().__init__()
         self.play_task = None
         self._spk_i2s = None
         self._playing = False
         self._last_sample = 0            # 跟踪最后一个采样值，用于结尾淡出
         self.tts_engline = TTSEngine(
-            sample_rate = AUDIO_RATE
+            sample_rate = AUDIO_RATE,
+            speaker = speaker
         )
 
     async def receive(self, msg):

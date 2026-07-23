@@ -4,7 +4,9 @@ from src import SpeakerActor
 class SiliconLife:
 
     def __init__(self):
-        self.speaker = SpeakerActor()
+        self.speaker = SpeakerActor(
+            speaker = 'zh_female_yingtaowanzi_uranus_bigtts'
+        )
         self.actors = [self.speaker]
 
     async def run(self):

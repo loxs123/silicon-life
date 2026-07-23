@@ -11,6 +11,9 @@ except ImportError:
     import asyncio
 
 from .http_client import StreamingClient
+# zh_female_vv_uranus_bigtts
+# zh_female_vv_jupiter_bigtts
+# https://docs.volcengine.com/docs/6561/1257544?lang=zh
 
 
 class TTSEngine:
@@ -20,7 +23,7 @@ class TTSEngine:
         self,
         api_key: str = "90256dce-2269-45ab-85f1-ae1184073433",
         resource_id: str = "seed-tts-2.0",
-        speaker: str = "zh_female_vv_uranus_bigtts",
+        speaker: str = "zh_female_sophie_uranus_bigtts",
         sample_rate: int = 16000,
     ):
         self.api_key = api_key
@@ -58,7 +61,7 @@ class TTSEngine:
                 "disable_markdown_filter": False,
                 "disable_emoji_filter": False,
                 "enable_latex_tn": True,
-                "context_texts": ["请说慢一些"]
+                "context_texts": []
             }
 
         additions_json = json.dumps(additions)
