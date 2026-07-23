@@ -7,7 +7,7 @@ from .base_actor import Actor
 
 # 配置常量
 SPK_BCLK, SPK_LRC, SPK_DIN = 42, 41, 21 # MAX98357
-AUDIO_RATE = 16000                      # Audio sample rate 16kHz (降低数据量，缓冲区撑更久)
+AUDIO_RATE = 8000                      # Audio sample rate 16kHz (降低数据量，缓冲区撑更久)
 PLAY_GAIN = 0.125                        # Playback gain (0.25 = 四分之一音量，用位移实现)
 FADE_IN_MS = 30                         # 开头淡入，消除爆音 (ms)
 FADE_OUT_MS = 30                        # 结尾淡出，消除爆音 (ms)
@@ -24,7 +24,9 @@ class SpeakerActor(Actor):
         self._spk_i2s = None
         self._playing = False
         self._last_sample = 0            # 跟踪最后一个采样值，用于结尾淡出
-        self.tts_engline = TTSEngine()
+        self.tts_engline = TTSEngine(
+            sample_rate = AUDIO_RATE
+        )
 
     async def receive(self, msg):
         cmd = msg["cmd"]

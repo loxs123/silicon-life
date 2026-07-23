@@ -21,16 +21,12 @@ class TTSEngine:
         api_key: str = "90256dce-2269-45ab-85f1-ae1184073433",
         resource_id: str = "seed-tts-2.0",
         speaker: str = "zh_female_vv_uranus_bigtts",
-        output_dir: str = "tts",
         sample_rate: int = 16000,
-        control_file: str = "tts_control.txt"
     ):
         self.api_key = api_key
         self.resource_id = resource_id
         self.speaker = speaker
-        self.output_dir = output_dir
         self.sample_rate = sample_rate
-        self.control_file = control_file  # 控制文件路径
         self.url = "https://openspeech.bytedance.com/api/v3/tts/unidirectional"
 
     def tts(
@@ -195,8 +191,6 @@ if __name__ == "__main__":
         api_key="90256dce-2269-45ab-85f1-ae1184073433",
         resource_id="seed-tts-2.0",
         speaker="zh_female_vv_uranus_bigtts",
-        output_dir="tts",
-        control_file="tts_control.txt"  # 控制文件路径
     )
 
     # 示例文本

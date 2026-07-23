@@ -18,7 +18,7 @@ if __name__ == '__main__':
     async def test():
         life = SiliconLife()
         asyncio.create_task(life.run())
-        await life.speaker.send({"cmd": "play", "text": "要做一套可用的声控人工智能系统,核心在于以低延迟和高准确率为目标,建立“唤醒词/VAD→语音识别→自然语言理解→对话管理→语音合成”的流式架构,结合端云协同与合规数据治理。通过噪声抑制与回声消除"})
+        await life.speaker.send({"cmd": "play", "text": "requests2 的功能：根据官方文档，requests2 主要提升了文件上传（Streaming Uploads） 的能力。关于你之前提到的“流式下载”（像 iter_content() 那样分块读取响应体），官方文档并未明确提及支持，它的 Response 对象提供的还是 content、text 这样的整体读取方法"})
         await asyncio.sleep(100)
 
     print('123')
