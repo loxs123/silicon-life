@@ -15,6 +15,11 @@ import socket
 import ssl
 import json
 
+try:
+    import uasyncio as asyncio
+except ImportError:
+    import asyncio
+
 
 class StreamingClient:
     """流式 HTTP 客户端，等价于 requests.Session().post(..., stream=True) + iter_lines。"""
@@ -240,3 +245,110 @@ class StreamingClient:
             if not data:
                 return
             yield data
+
+    # ------------------------------------------------------------------
+    # 异步版本：使用回调（MicroPython 不支持 async generator）
+    # ------------------------------------------------------------------
+
+    async def _recv_async(self, bufsize=1024):
+        """非阻塞 recv，等待数据时让出事件循环"""
+        while True:
+            try:
+                data = self.sock.recv(bufsize)
+                if data is None:
+                    # SSL 非阻塞模式：暂无数据，让出事件循环
+                    await asyncio.sleep_ms(1)
+                    continue
+                if len(data) == 0:
+                    return None  # 连接关闭
+                return data
+            except OSError:
+                # EAGAIN / EWOULDBLOCK — 暂无数据，让出事件循环
+                await asyncio.sleep_ms(1)
+
+    @staticmethod
+    def _extract_lines(line_buf, raw_data, on_line):
+        """从 raw_data 中提取完整行，调用 on_line(str)，返回更新后的 line_buf"""
+        line_buf += raw_data
+        while b"\n" in line_buf:
+            idx = line_buf.index(b"\n")
+            line = line_buf[:idx]
+            line_buf = line_buf[idx + 1:]
+            if line.endswith(b"\r"):
+                line = line[:-1]
+            on_line(line.decode('utf-8') if line else "")
+        return line_buf
+
+    async def for_each_line_async(self, remaining_data, on_line):
+        """
+        异步逐行读取，每行调用 on_line(str)。
+        替代 async generator（MicroPython 不支持 async def + yield）。
+        """
+        # 切换到非阻塞模式（SSL socket 可能不支持 settimeout，尝试 setblocking）
+        try:
+            self.sock.settimeout(0)
+        except (AttributeError, OSError):
+            try:
+                self.sock.setblocking(False)
+            except (AttributeError, OSError):
+                pass
+        line_buf = b""
+
+        if self._chunked:
+            buf = remaining_data
+            while True:
+                # ---- 读取 chunk 大小行 ----
+                while b"\r\n" not in buf:
+                    data = await self._recv_async()
+                    if data is None:
+                        if line_buf:
+                            l = line_buf.rstrip(b"\r")
+                            if l:
+                                on_line(l.decode('utf-8'))
+                        return
+                    buf += data
+
+                line_end = buf.index(b"\r\n")
+                size_str = buf[:line_end].decode('ascii').strip()
+                if ';' in size_str:
+                    size_str = size_str.split(';')[0].strip()
+                try:
+                    chunk_size = int(size_str, 16)
+                except ValueError:
+                    return
+                buf = buf[line_end + 2:]
+
+                if chunk_size == 0:
+                    while b"\r\n" not in buf:
+                        data = await self._recv_async()
+                        if data is None:
+                            break
+                        buf += data
+                    if line_buf:
+                        l = line_buf.rstrip(b"\r")
+                        if l:
+                            on_line(l.decode('utf-8'))
+                    return
+
+                while len(buf) < chunk_size + 2:
+                    data = await self._recv_async()
+                    if data is None:
+                        line_buf = self._extract_lines(line_buf, buf[:chunk_size], on_line)
+                        return
+                    buf += data
+
+                raw = buf[:chunk_size]
+                buf = buf[chunk_size + 2:]
+                line_buf = self._extract_lines(line_buf, raw, on_line)
+        else:
+            if remaining_data:
+                line_buf = self._extract_lines(line_buf, remaining_data, on_line)
+            while True:
+                data = await self._recv_async()
+                if data is None:
+                    if line_buf:
+                        l = line_buf.rstrip(b"\r")
+                        if l:
+                            on_line(l.decode('utf-8'))
+                    return
+                line_buf = self._extract_lines(line_buf, data, on_line)
