@@ -72,6 +72,7 @@ def main():
     print("摄像头:", cam.get_sensor_name(), "— 取景中，按 Ctrl-C 停")
     # 画面上下颠倒/镜像可打开这两个（或改 MADCTL）
     # cam.set_vflip(True); cam.set_hmirror(True)
+    cam.set_vflip(True)
 
     n = 0
     t = time.ticks_ms()
