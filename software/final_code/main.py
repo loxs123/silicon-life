@@ -20,7 +20,7 @@ if __name__ == '__main__':
     async def test():
         life = SiliconLife()
         asyncio.create_task(life.run())
-        await life.speaker.send({"cmd": "play", "text": "requests2 的功能：根据官方文档，requests2 主要提升了文件上传（Streaming Uploads） 的能力。关于你之前提到的“流式下载”（像 iter_content() 那样分块读取响应体），官方文档并未明确提及支持，它的 Response 对象提供的还是 content、text 这样的整体读取方法"})
+        await life.speaker.send({"cmd": "play", "text": "实用的投资分析手机工具包括股票行情软件、财经新闻应用和投资计算器。股票行情软件提供实时股价、K线图和财务数据，帮助分析个股趋势；财经新闻应用聚合市场动态和行业资讯，辅助把握宏观环境；投资计算器可快速测算收益率、回本周期等关键指标。使用时应结合自身需求，选择数据准确、更新及时的工具，并注意交叉验证信息可靠性。"})
         await asyncio.sleep(100)
 
     print('123')

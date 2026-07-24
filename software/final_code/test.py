@@ -42,23 +42,33 @@
 # print("Free:", gc.mem_free())  # 装之前
 
 
-from src.api.tts_api import TTSEngine
-if __name__ == "__main__":
-    # 创建 TTS 引擎实例
-    tts = TTSEngine(
-        api_key="90256dce-2269-45ab-85f1-ae1184073433",
-        resource_id="seed-tts-2.0",
-        speaker="zh_female_vv_uranus_bigtts",
-        output_dir="tts",
-        control_file="tts_control.txt"  # 控制文件路径
-    )
+# from src.api.tts_api import TTSEngine
+# if __name__ == "__main__":
+#     # 创建 TTS 引擎实例
+#     tts = TTSEngine(
+#         api_key="90256dce-2269-45ab-85f1-ae1184073433",
+#         resource_id="seed-tts-2.0",
+#         speaker="zh_female_vv_uranus_bigtts",
+#         output_dir="tts",
+#         control_file="tts_control.txt"  # 控制文件路径
+#     )
 
-    # 示例文本
-    test_text = "你好，我是loxs。"
+#     # 示例文本
+#     test_text = "你好，我是loxs。"
 
-    # 生成切分后的音频文件
-    cnt = 0
-    for _ in tts.tts(test_text):
-        print(cnt)
-        cnt += 1
-        ...
+#     # 生成切分后的音频文件
+#     cnt = 0
+#     for _ in tts.tts(test_text):
+#         print(cnt)
+#         cnt += 1
+#         ...
+
+
+# import gc
+# gc.collect()                    # 先回收垃圾，数字才准
+# print(gc.mem_free())            # 空闲堆内存（字节）
+# print(gc.mem_alloc())           # 已用堆内存
+# print(gc.mem_free() + gc.mem_alloc())  # 总堆大小
+
+import os
+print(os.uname())
